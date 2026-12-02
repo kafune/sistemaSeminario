@@ -3,6 +3,7 @@ from datetime import date, datetime
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from sqlalchemy import select, text
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
@@ -16,7 +17,7 @@ from app.models import (
     Professor,
     Turma,
 )
-from app.routers import presencas
+from app.routers import presencas, turmas
 from app.routers.notas import grade_por_vinculo
 from tests import SEM_LOGIN, criar_engine_de_teste
 
@@ -57,6 +58,80 @@ class PresencasTest(unittest.TestCase):
         self.assertEqual(chamada["total"], 2)
         self.assertEqual(chamada["presentes"], 0)
         self.assertEqual([item["nome"] for item in chamada["alunos"]], ["Ana Souza", "Bruno Lima"])
+
+    def test_trancados_saem_da_lista_e_da_chamada_aberta(self):
+        chamada = self.abrir()
+        cod_tur = self.turma.cod_tur
+        with patch.object(presencas, "_hoje_local", return_value=self.hoje):
+            presencas.marcar_presenca(
+                chamada["token"], presencas.MarcarPresencaInput(cod_alu=self.bruno.cod_alu),
+                db=self.db,
+            )
+            self.ana.status = "T"
+            vinculo_bruno = self.db.scalar(select(AluTurma).where(AluTurma.cod_alu == self.bruno.cod_alu))
+            vinculo_bruno.status = " trancado "
+            self.db.commit()
+
+            self.assertEqual(turmas.alunos_da_turma(cod_tur, self.db), [])
+            self.assertEqual(turmas.obter(cod_tur, self.db)["qtd_alunos"], 0)
+            self.assertEqual(turmas.listar(self.db)[0]["qtd_alunos"], 0)
+            self.assertEqual(presencas.obter_chamada_publica(chamada["token"], self.db)["alunos"], [])
+            resumo, = presencas.listar_chamadas(cod_tur, limite=30, db=self.db, user=SEM_LOGIN)
+            self.assertEqual(resumo["total"], 0)
+            with self.assertRaises(HTTPException) as erro:
+                presencas.marcar_presenca(
+                    chamada["token"], presencas.MarcarPresencaInput(cod_alu=self.ana.cod_alu), db=self.db,
+                )
+            self.assertEqual(erro.exception.status_code, 404)
+
+        encerrada = presencas.encerrar_chamada(cod_tur, chamada["id"], db=self.db, user=SEM_LOGIN)
+        self.assertEqual(encerrada["presentes"], 1)
+        self.assertEqual(encerrada["ausentes"], 0)
+        self.assertEqual(encerrada["alunos"][0]["cod_alu"], self.bruno.cod_alu)
+        self.assertEqual(self.abrir()["total"], 0)
+
+    def test_duplicatas_legadas_na_matricula_e_na_chamada(self):
+        if self.engine.dialect.name != "sqlite":
+            self.skipTest("Simulação das tabelas SQLite sem as restrições atuais")
+
+        self.db.execute(text("ALTER TABLE aluturma RENAME TO aluturma_original"))
+        self.db.execute(text("""
+            CREATE TABLE aluturma (id INTEGER PRIMARY KEY, cod_tur INTEGER, item INTEGER,
+                                   cod_alu INTEGER, status VARCHAR(10))
+        """))
+        self.db.execute(text("INSERT INTO aluturma SELECT * FROM aluturma_original"))
+        self.db.add(AluTurma(cod_tur=self.turma.cod_tur, cod_alu=self.ana.cod_alu, status="A"))
+        self.bruno.nome = self.ana.nome  # Dois alunos distintos podem ter o mesmo nome.
+        self.db.commit()
+
+        cod_tur = self.turma.cod_tur
+        ids = [self.ana.cod_alu, self.bruno.cod_alu]
+        self.assertEqual([aluno["cod_alu"] for aluno in turmas.alunos_da_turma(cod_tur, self.db)], ids)
+        self.assertEqual(turmas.listar(self.db)[0]["qtd_alunos"], 2)
+        chamada = self.abrir()
+        self.assertEqual(chamada["total"], 2)
+
+        self.db.execute(text("ALTER TABLE presencas RENAME TO presencas_original"))
+        self.db.execute(text("""
+            CREATE TABLE presencas (id INTEGER PRIMARY KEY, chamada_id INTEGER, cod_alu INTEGER,
+                                    nome_aluno VARCHAR(150), registrado_em DATETIME,
+                                    origem_ip VARCHAR(45), origem_agente VARCHAR(255))
+        """))
+        self.db.execute(text("INSERT INTO presencas SELECT * FROM presencas_original"))
+        self.db.add(Presenca(chamada_id=chamada["id"], cod_alu=self.ana.cod_alu,
+                            nome_aluno=self.ana.nome, registrado_em=self.agora))
+        self.db.commit()
+
+        with patch.object(presencas, "_hoje_local", return_value=self.hoje):
+            detalhe = presencas.obter_chamada_publica(chamada["token"], db=self.db)
+            self.assertEqual([aluno["cod_alu"] for aluno in detalhe["alunos"]], ids)
+            self.assertEqual(detalhe["presentes"], 1)
+            registrada = presencas.marcar_presenca(
+                chamada["token"], presencas.MarcarPresencaInput(cod_alu=self.ana.cod_alu), db=self.db,
+            )
+            self.assertEqual(registrada["registrado_em"], f"{self.agora.isoformat()}Z")
+        resumo, = presencas.listar_chamadas(cod_tur, limite=30, db=self.db, user=SEM_LOGIN)
+        self.assertEqual((resumo["total"], resumo["presentes"], resumo["ausentes"]), (2, 1, 1))
 
     def test_aluno_marca_uma_unica_vez(self):
         chamada = self.abrir()

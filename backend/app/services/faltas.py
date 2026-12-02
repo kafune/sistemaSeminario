@@ -6,22 +6,37 @@ from sqlalchemy.orm import Session
 from ..models import AluNota, Aula, Chamada, Presenca
 
 
+def presencas_por_aluno(*filtros):
+    """Uma linha por chamada e aluno. Uma presença registrada prevalece sobre linhas vazias."""
+    return (
+        select(
+            Presenca.chamada_id,
+            Presenca.cod_alu,
+            func.min(Presenca.id).label("id"),
+            func.min(Presenca.registrado_em).label("registrado_em"),
+        )
+        .where(*filtros)
+        .group_by(Presenca.chamada_id, Presenca.cod_alu)
+    )
+
+
 def subconsulta_faltas():
     """Uma linha por vínculo acadêmico e aluno com o total de ausências."""
+    presencas = presencas_por_aluno().subquery()
     return (
         select(
             Aula.docturma_id.label("docturma_id"),
-            Presenca.cod_alu.label("cod_alu"),
-            func.count(Presenca.id).label("faltas"),
+            presencas.c.cod_alu,
+            func.count(presencas.c.id).label("faltas"),
         )
         .join(Chamada, Chamada.aula_id == Aula.id)
-        .join(Presenca, Presenca.chamada_id == Chamada.id)
+        .join(presencas, presencas.c.chamada_id == Chamada.id)
         .where(
             Chamada.status == "ENCERRADA",
-            Presenca.registrado_em.is_(None),
+            presencas.c.registrado_em.is_(None),
             Aula.status != "CANCELADA",
         )
-        .group_by(Aula.docturma_id, Presenca.cod_alu)
+        .group_by(Aula.docturma_id, presencas.c.cod_alu)
         .subquery()
     )
 

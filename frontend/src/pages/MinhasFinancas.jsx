@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import PaidOutlinedIcon from '@mui/icons-material/PaidOutlined'
-import { getPublico } from '../api'
+import { getAluno, getPublico } from '../api'
 import { TOV } from '../theme'
 import { EstadoVazio, StatusBadge, cardSx } from '../ui'
 import { formatarDataBr, formatarDataHora, formatarMoeda } from '../formatters'
@@ -27,23 +27,28 @@ function Resumo({ rotulo, valor, nota, destaque }) {
   )
 }
 
-export default function MinhasFinancas() {
+export default function MinhasFinancas({ portal = false }) {
   const { token } = useParams()
   const [extrato, setExtrato] = useState(null)
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
   const [copiado, setCopiado] = useState(false)
 
-  const carregar = useCallback(() => {
+  const carregar = useCallback((signal) => {
     setCarregando(true)
     setErro('')
-    getPublico(`/financeiro-aluno/${token}`)
-      .then(setExtrato)
-      .catch((e) => setErro(e.message))
-      .finally(() => setCarregando(false))
-  }, [token])
+    const pedido = portal ? getAluno('/financeiro', { signal }) : getPublico(`/financeiro-aluno/${token}`, { signal })
+    pedido
+      .then((dados) => { if (!signal?.aborted) setExtrato(dados) })
+      .catch((e) => { if (!signal?.aborted) setErro(e.message) })
+      .finally(() => { if (!signal?.aborted) setCarregando(false) })
+  }, [portal, token])
 
-  useEffect(() => { carregar() }, [carregar])
+  useEffect(() => {
+    const controller = new AbortController()
+    carregar(controller.signal)
+    return () => controller.abort()
+  }, [carregar])
 
   async function copiarChave() {
     try {
@@ -60,7 +65,8 @@ export default function MinhasFinancas() {
   const quitadas = (extrato?.cobrancas || []).filter((item) => item.saldo <= 0)
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: TOV.canvas }}>
+    <Box sx={portal ? undefined : { minHeight: '100vh', bgcolor: TOV.canvas }}>
+      {!portal && (
       <Box component="header" sx={{ bgcolor: TOV.graphite, color: TOV.onDark, px: { xs: 2, md: 5 }, py: 2.5, borderTop: `4px solid ${TOV.ink}` }}>
         <Box sx={{ maxWidth: 1080, mx: 'auto', display: 'flex', alignItems: 'center', gap: 1.5 }}>
           <Box sx={{ width: 44, height: 44, display: 'grid', placeItems: 'center', borderRadius: TOV.radiusMd, bgcolor: TOV.onDarkSurface, border: `1px solid ${TOV.onDarkBorder}` }}>
@@ -74,21 +80,22 @@ export default function MinhasFinancas() {
           </Box>
         </Box>
       </Box>
+      )}
 
-      <Box component="main" sx={{ maxWidth: 1080, mx: 'auto', px: { xs: 2, md: 3 }, py: { xs: 2.5, md: 4 } }}>
+      <Box component={portal ? 'section' : 'main'} sx={portal ? undefined : { maxWidth: 1080, mx: 'auto', px: { xs: 2, md: 3 }, py: { xs: 2.5, md: 4 } }}>
         {carregando && (
           <Box sx={{ ...cardSx, p: 5, textAlign: 'center' }}><CircularProgress size={30} /></Box>
         )}
 
         {!carregando && erro && (
-          <Alert severity="error" action={<Button onClick={carregar}>Tentar novamente</Button>}>
+          <Alert severity="error" action={<Button onClick={() => carregar()}>Tentar novamente</Button>}>
             {erro === 'Erro 404' ? 'Este link não está mais válido. Peça um novo à secretaria.' : erro}
           </Alert>
         )}
 
         {!carregando && !erro && extrato && (
           <>
-            <Box component="section" sx={{ ...cardSx, p: { xs: 2, sm: 2.5 }, mb: 2 }}>
+            {!portal && <Box component="section" sx={{ ...cardSx, p: { xs: 2, sm: 2.5 }, mb: 2 }}>
               <Typography variant="overline" sx={{ display: 'block', color: TOV.caption }}>Aluno</Typography>
               <Typography component="h2" variant="h2" sx={{ fontSize: { xs: TOV.type.title, sm: TOV.type.titleLg }, overflowWrap: 'anywhere' }}>
                 {extrato.aluno.nome}
@@ -101,7 +108,7 @@ export default function MinhasFinancas() {
                   {extrato.resumo.em_dia ? 'Em dia' : 'Há parcela vencida'}
                 </StatusBadge>
               </Box>
-            </Box>
+            </Box>}
 
             <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2,minmax(0,1fr))', md: 'repeat(4,minmax(0,1fr))' }, gap: 2, mb: 2 }}>
               <Resumo
@@ -143,7 +150,7 @@ export default function MinhasFinancas() {
             <Typography component="h2" variant="h3" sx={{ fontSize: TOV.type.titleSm, mb: 1.5 }}>A vencer e em aberto</Typography>
             {emAberto.length === 0 ? (
               <Box sx={{ ...cardSx, mb: 2 }}>
-                <EstadoVazio compacto titulo="Nada em aberto" descricao="Todas as suas parcelas estão quitadas." />
+                <EstadoVazio compacto titulo="Nada em aberto" descricao={extrato.cobrancas.length ? undefined : 'Nenhuma cobrança registrada.'} />
               </Box>
             ) : (
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, mb: 3 }}>

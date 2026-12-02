@@ -1,9 +1,9 @@
 """Listagens simples: alunos por turma e ficha do aluno."""
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Aluno, AluTurma, Turma
+from ..models import Aluno, Turma
+from ..services.matriculas import selecionar_alunos_da_turma
 from .base import PdfTov
 
 
@@ -11,14 +11,7 @@ def gerar_lista_turma(db: Session, cod_tur: int) -> bytes:
     turma = db.get(Turma, cod_tur)
     if not turma:
         raise ValueError(f"Turma {cod_tur} não encontrada")
-    alunos = list(
-        db.execute(
-            select(Aluno)
-            .join(AluTurma, AluTurma.cod_alu == Aluno.cod_alu)
-            .where(AluTurma.cod_tur == cod_tur)
-            .order_by(Aluno.nome)
-        ).scalars()
-    )
+    alunos = db.scalars(selecionar_alunos_da_turma(cod_tur, Aluno))
 
     pdf = PdfTov(titulo=f"Alunos da Turma: {turma.nome or cod_tur}")
     pdf.add_page()

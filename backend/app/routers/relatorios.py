@@ -10,11 +10,12 @@ from sqlalchemy.orm import Session
 
 from ..consultas import termo_like
 from ..database import get_db
-from ..models import Aluno, AluTurma
+from ..models import Aluno
 from ..pdf.boletim import gerar_boletim
 from ..pdf.diario import gerar_diario
 from ..pdf.historico import gerar_historico
 from ..pdf.listas import gerar_ficha_aluno, gerar_lista_turma
+from ..services.matriculas import selecionar_alunos_da_turma
 
 router = APIRouter(prefix="/relatorios", tags=["relatorios"])
 
@@ -40,10 +41,7 @@ def boletins_da_turma(cod_tur: int, db: Session = Depends(get_db)):
     """ZIP com o boletim de cada aluno da turma (substitui o /criartodos antigo)."""
     alunos = list(
         db.execute(
-            select(Aluno.cod_alu, Aluno.nome)
-            .join(AluTurma, AluTurma.cod_alu == Aluno.cod_alu)
-            .where(AluTurma.cod_tur == cod_tur)
-            .order_by(Aluno.nome)
+            selecionar_alunos_da_turma(cod_tur, Aluno.cod_alu, Aluno.nome)
         )
     )
     if not alunos:
@@ -52,7 +50,7 @@ def boletins_da_turma(cod_tur: int, db: Session = Depends(get_db)):
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         for cod_alu, nome in alunos:
             nome_arquivo = "".join(c for c in (nome or str(cod_alu)) if c.isalnum() or c in " _-")
-            zf.writestr(f"Boletim_{nome_arquivo}.pdf", gerar_boletim(db, cod_alu))
+            zf.writestr(f"Boletim_{cod_alu}_{nome_arquivo}.pdf", gerar_boletim(db, cod_alu))
     return Response(
         content=buffer.getvalue(),
         media_type="application/zip",

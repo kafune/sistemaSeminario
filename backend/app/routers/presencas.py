@@ -4,7 +4,7 @@ from datetime import date, datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -12,7 +12,6 @@ from ..tempo import agora_utc, hoje_local
 from ..database import get_db
 from ..models import (
     Aluno,
-    AluTurma,
     Aula,
     Chamada,
     DocTurma,
@@ -23,7 +22,8 @@ from ..models import (
     Usuario,
 )
 from ..security import usuario_atual
-from ..services.faltas import faltas_do_vinculo, sincronizar_faltas
+from ..services.faltas import faltas_do_vinculo, presencas_por_aluno, sincronizar_faltas
+from ..services.matriculas import aluno_trancado_na_turma, selecionar_alunos_da_turma
 from ..xlsx.diario import gerar_diario_xlsx
 
 router = APIRouter(prefix="/turmas", tags=["presenças"])
@@ -89,10 +89,7 @@ def _sincronizar_alunos(db: Session, chamada: Chamada) -> None:
         db.scalars(select(Presenca.cod_alu).where(Presenca.chamada_id == chamada.id))
     )
     matriculados = db.execute(
-        select(Aluno.cod_alu, Aluno.nome)
-        .join(AluTurma, AluTurma.cod_alu == Aluno.cod_alu)
-        .where(AluTurma.cod_tur == chamada.cod_tur)
-        .order_by(Aluno.nome)
+        selecionar_alunos_da_turma(chamada.cod_tur, Aluno.cod_alu, Aluno.nome)
     )
     for cod_alu, nome in matriculados:
         if cod_alu not in existentes:
@@ -152,14 +149,16 @@ def _aula_info(db: Session, chamada: Chamada) -> dict | None:
 
 
 def _detalhe_chamada(db: Session, chamada: Chamada) -> dict:
-    registros = list(
-        db.scalars(
-            select(Presenca)
-            .where(Presenca.chamada_id == chamada.id)
-            .order_by(Presenca.nome_aluno)
-        )
+    unicos = presencas_por_aluno(Presenca.chamada_id == chamada.id).subquery()
+    consulta = (
+        select(unicos.c.cod_alu, Presenca.nome_aluno, unicos.c.registrado_em)
+        .join(Presenca, Presenca.id == unicos.c.id)
+        .order_by(Presenca.nome_aluno, unicos.c.cod_alu)
     )
-    presentes = sum(item.registrado_em is not None for item in registros)
+    if chamada.status == "ABERTA":
+        consulta = consulta.where(~aluno_trancado_na_turma(unicos.c.cod_alu, chamada.cod_tur))
+    registros = db.execute(consulta).all()
+    presentes = sum(registrado_em is not None for _, _, registrado_em in registros)
     resposta = _resumo_chamada(
         chamada,
         len(registros),
@@ -168,12 +167,12 @@ def _detalhe_chamada(db: Session, chamada: Chamada) -> dict:
     )
     resposta["alunos"] = [
         {
-            "cod_alu": item.cod_alu,
-            "nome": item.nome_aluno,
-            "presente": item.registrado_em is not None,
-            "registrado_em": _data_hora_publica(item.registrado_em),
+            "cod_alu": cod_alu,
+            "nome": nome,
+            "presente": registrado_em is not None,
+            "registrado_em": _data_hora_publica(registrado_em),
         }
-        for item in registros
+        for cod_alu, nome, registrado_em in registros
     ]
     return resposta
 
@@ -187,6 +186,20 @@ def _chamada_publica(db: Session, token: str) -> Chamada:
     return chamada
 
 
+def _finalizar_chamada(db: Session, chamada: Chamada, agora: datetime) -> None:
+    if chamada.status == "ABERTA":
+        # Só descarta ausências provisórias. Marcações gravadas continuam no histórico.
+        db.execute(
+            delete(Presenca).where(
+                Presenca.chamada_id == chamada.id,
+                Presenca.registrado_em.is_(None),
+                aluno_trancado_na_turma(Presenca.cod_alu, chamada.cod_tur),
+            ).execution_options(synchronize_session=False)
+        )
+    chamada.status = "ENCERRADA"
+    chamada.encerrada_em = agora
+
+
 @router.get("/{cod_tur}/chamadas")
 def listar_chamadas(
     cod_tur: int,
@@ -196,13 +209,18 @@ def listar_chamadas(
 ):
     if not db.get(Turma, cod_tur):
         raise HTTPException(404, "Turma não encontrada")
+    unicos = presencas_por_aluno(
+        Presenca.chamada_id.in_(select(Chamada.id).where(Chamada.cod_tur == cod_tur))
+    ).subquery()
     contagens = (
         select(
-            Presenca.chamada_id.label("chamada_id"),
-            func.count(Presenca.id).label("total"),
-            func.count(Presenca.registrado_em).label("presentes"),
+            unicos.c.chamada_id,
+            func.count(unicos.c.id).label("total"),
+            func.count(unicos.c.registrado_em).label("presentes"),
         )
-        .group_by(Presenca.chamada_id)
+        .join(Chamada, Chamada.id == unicos.c.chamada_id)
+        .where(or_(Chamada.status != "ABERTA", ~aluno_trancado_na_turma(unicos.c.cod_alu, Chamada.cod_tur)))
+        .group_by(unicos.c.chamada_id)
         .subquery()
     )
     consulta = (
@@ -298,7 +316,7 @@ def abrir_chamada(
     db: Session = Depends(get_db),
     user: str = Depends(usuario_atual),
 ):
-    turma = db.get(Turma, cod_tur)
+    turma = db.scalar(select(Turma).where(Turma.cod_tur == cod_tur).with_for_update())
     if not turma:
         raise HTTPException(404, "Turma não encontrada")
 
@@ -336,8 +354,7 @@ def abrir_chamada(
             )
         )
     for antiga in db.scalars(consulta_antigas):
-        antiga.status = "ENCERRADA"
-        antiga.encerrada_em = agora
+        _finalizar_chamada(db, antiga, agora)
 
     if aula:
         chamada = db.scalar(select(Chamada).where(Chamada.aula_id == aula.id))
@@ -364,10 +381,10 @@ def abrir_chamada(
             encerrada_em=None,
         )
         db.add(chamada)
-        db.flush()
 
-    _sincronizar_alunos(db, chamada)
     try:
+        db.flush()
+        _sincronizar_alunos(db, chamada)
         db.commit()
     except IntegrityError:
         # Duas aberturas simultâneas da mesma aula (secretaria e professor, ou
@@ -395,8 +412,7 @@ def encerrar_chamada(
     if not chamada or chamada.cod_tur != cod_tur:
         raise HTTPException(404, "Chamada não encontrada")
     _validar_acesso_chamada(db, user, chamada)
-    chamada.status = "ENCERRADA"
-    chamada.encerrada_em = _agora_utc()
+    _finalizar_chamada(db, chamada, _agora_utc())
     db.commit()
     if chamada.aula_id is not None:
         aula = db.get(Aula, chamada.aula_id)
@@ -427,14 +443,9 @@ def _alunos_do_diario(db: Session, cod_tur: int) -> list[tuple[int, str]]:
     """Alunos ativos da turma, na mesma ordem usada pelo diário em XLSX."""
     return list(
         db.execute(
-            select(Aluno.cod_alu, Aluno.nome)
-            .join(AluTurma, AluTurma.cod_alu == Aluno.cod_alu)
-            .where(
-                AluTurma.cod_tur == cod_tur,
-                (AluTurma.status.is_(None))
-                | (~AluTurma.status.in_(["I", "INATIVO"])),
+            selecionar_alunos_da_turma(
+                cod_tur, Aluno.cod_alu, Aluno.nome, excluir_inativos=True,
             )
-            .order_by(Aluno.nome)
         )
     )
 
@@ -530,12 +541,9 @@ def obter_diario(
             por_chamada = {
                 chamada.id: aula_id for aula_id, chamada in chamadas.items()
             }
+            unicos = presencas_por_aluno(Presenca.chamada_id.in_(por_chamada)).subquery()
             for chamada_id, cod_alu, registrado_em in db.execute(
-                select(
-                    Presenca.chamada_id,
-                    Presenca.cod_alu,
-                    Presenca.registrado_em,
-                ).where(Presenca.chamada_id.in_(list(por_chamada)))
+                select(unicos.c.chamada_id, unicos.c.cod_alu, unicos.c.registrado_em)
             ):
                 aula_id = por_chamada[chamada_id]
                 celulas.setdefault(cod_alu, {})[str(aula_id)] = (
@@ -612,6 +620,8 @@ def registrar_presenca_diario(
         raise HTTPException(400, "A aula foi cancelada")
     if aula.data > _hoje_local():
         raise HTTPException(400, "A aula ainda não aconteceu")
+    if db.scalar(select(aluno_trancado_na_turma(cod_alu, cod_tur))):
+        raise HTTPException(404, "Aluno não está nesta chamada")
 
     agora = _agora_utc()
     chamada = db.scalar(select(Chamada).where(Chamada.aula_id == aula.id))
@@ -639,15 +649,16 @@ def registrar_presenca_diario(
             presenca.registrado_em = agora
         db.flush()
 
-    registro = db.scalar(
+    registros = db.scalars(
         select(Presenca).where(
             Presenca.chamada_id == chamada.id,
             Presenca.cod_alu == cod_alu,
         )
-    )
-    if not registro:
+    ).all()
+    if not registros:
         raise HTTPException(404, "Aluno não está nesta chamada")
-    registro.registrado_em = agora if dados.presente else None
+    for registro in registros:
+        registro.registrado_em = agora if dados.presente else None
     if chamada.status == "ENCERRADA" and aula.status != "REALIZADA":
         aula.status = "REALIZADA"
     faltas = sincronizar_faltas(db, vinculo.id)
@@ -722,10 +733,15 @@ def marcar_presenca(
 ):
     chamada = _chamada_publica(db, token)
     registro = db.scalar(
-        select(Presenca).where(
+        select(Presenca)
+        .where(
             Presenca.chamada_id == chamada.id,
             Presenca.cod_alu == dados.cod_alu,
+            ~aluno_trancado_na_turma(Presenca.cod_alu, chamada.cod_tur),
         )
+        .order_by(Presenca.registrado_em.is_(None), Presenca.registrado_em, Presenca.id)
+        .limit(1)
+        .with_for_update()
     )
     if not registro:
         raise HTTPException(404, "Aluno não está nesta chamada")

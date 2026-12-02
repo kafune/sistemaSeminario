@@ -8,6 +8,8 @@ import { TOV } from './theme'
 
 const Layout = lazy(() => import('./Layout'))
 const Login = lazy(() => import('./pages/Login'))
+const LoginAluno = lazy(() => import('./pages/LoginAluno'))
+const PortalAluno = lazy(() => import('./pages/PortalAluno'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Alunos = lazy(() => import('./pages/Alunos'))
 const AlunoDetalhe = lazy(() => import('./pages/AlunoDetalhe'))
@@ -76,6 +78,9 @@ export default function App() {
         <Suspense fallback={<CarregandoRota />}>
           <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/aluno/login" element={<LoginAluno key="login-aluno" />} />
+          <Route path="/aluno/ativar" element={<LoginAluno key="ativacao-aluno" ativacao />} />
+          <Route path="/aluno/*" element={<PortalAluno />} />
           <Route path="/agenda/:token" element={<CalendarioPublico />} />
           <Route path="/cadastro-professor/:token" element={<AutocadastroProfessor />} />
           <Route path="/acesso-professor/:token" element={<AcessoProfessor />} />

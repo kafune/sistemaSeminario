@@ -20,6 +20,7 @@ from .routers import (
     materiais,
     materias,
     notas,
+    portal_aluno,
     portal_professor,
     professores,
     relatorios,
@@ -115,6 +116,8 @@ app.add_middleware(
 
 # Login e webhook do Forms são públicos; o restante exige token
 app.include_router(auth.router)
+app.include_router(portal_aluno.auth_router)
+app.include_router(portal_aluno.router)
 app.include_router(integracoes.router)
 app.include_router(calendario.public_router)
 app.include_router(presencas.public_router)
@@ -159,6 +162,7 @@ marketing = [
     Depends(exigir_perfis("ADMIN", "MARKETING")),
 ]
 app.include_router(alunos.router, dependencies=academico)
+app.include_router(portal_aluno.admin_router, dependencies=academico)
 app.include_router(calendario.router, dependencies=academico)
 app.include_router(importacoes.router, dependencies=academico)
 app.include_router(leads.router, dependencies=marketing)

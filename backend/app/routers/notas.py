@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..database import get_db, row_to_dict
@@ -22,6 +22,7 @@ from ..models import (
 )
 from ..security import perfil_de, usuario_atual
 from ..services.faltas import faltas_do_vinculo, subconsulta_faltas
+from ..services.matriculas import selecionar_alunos_da_turma
 
 router = APIRouter(prefix="/notas", tags=["notas"])
 
@@ -156,10 +157,7 @@ def _recalcular_notas_finais(db: Session, docturma_id: int) -> None:
 def _grade_vinculo(db: Session, vinculo: DocTurma) -> dict:
     alunos = list(
         db.execute(
-            select(Aluno.cod_alu, Aluno.nome)
-            .join(AluTurma, AluTurma.cod_alu == Aluno.cod_alu)
-            .where(AluTurma.cod_tur == vinculo.cod_tur)
-            .order_by(Aluno.nome)
+            selecionar_alunos_da_turma(vinculo.cod_tur, Aluno.cod_alu, Aluno.nome)
         )
     )
     notas, notas_ambiguas = _lancamentos_do_vinculo(db, vinculo)
@@ -585,6 +583,7 @@ def notas_do_aluno(
     if not aluno:
         raise HTTPException(404, "Aluno não encontrado")
     usuario = _usuario_logado(db, user)
+    vinculos = None
     if usuario and perfil_de(usuario) == "PROFESSOR":
         matriculado_em_turma_do_professor = db.scalar(
             select(func.count())
@@ -597,6 +596,12 @@ def notas_do_aluno(
         ) or 0
         if not matriculado_em_turma_do_professor:
             raise HTTPException(403, "Você não possui acesso a este aluno")
+        vinculos = select(DocTurma.id).where(DocTurma.cod_pro == usuario.cod_pro)
+    itens = listar_notas_aluno(db, cod_alu, vinculos=vinculos)
+    return {"aluno": {"cod_alu": aluno.cod_alu, "nome": aluno.nome}, "notas": itens}
+
+
+def listar_notas_aluno(db: Session, cod_alu: int, *, vinculos: Select | None = None) -> list[dict]:
     faltas = subconsulta_faltas()
     q = (
         select(
@@ -616,12 +621,8 @@ def notas_do_aluno(
         .where(AluNota.cod_alu == cod_alu)
         .order_by(AluNota.ano, AluNota.semestre, Materia.NOME)
     )
-    if usuario and perfil_de(usuario) == "PROFESSOR":
-        q = q.where(
-            AluNota.docturma_id.in_(
-                select(DocTurma.id).where(DocTurma.cod_pro == usuario.cod_pro)
-            )
-        )
+    if vinculos is not None:
+        q = q.where(AluNota.docturma_id.in_(vinculos))
     out = []
     for nota, materia_nome, professor_nome, total_faltas in db.execute(q):
         d = row_to_dict(nota)
@@ -629,7 +630,7 @@ def notas_do_aluno(
         d["materia_nome"] = materia_nome.strip() if materia_nome else None
         d["professor_nome"] = professor_nome
         out.append(d)
-    return {"aluno": {"cod_alu": aluno.cod_alu, "nome": aluno.nome}, "notas": out}
+    return out
 
 
 @router.post("/aluno/{cod_alu}")

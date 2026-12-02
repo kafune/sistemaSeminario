@@ -35,6 +35,7 @@ from .whatsapp import (
 )
 from .notificacoes import Notificacao, NotificacaoPreferencia, PushInscricao
 from .materiais import MaterialDidatico
+from .portal_aluno import AcessoPortalAluno
 from .portal_professor import ComunicadoTurma, PlanejamentoAula
 from .leads import (
     Lead,
@@ -58,6 +59,7 @@ __all__ = [
     "WhatsappArquivo", "WhatsappTemplate",
     "Notificacao", "NotificacaoPreferencia", "PushInscricao",
     "MaterialDidatico",
+    "AcessoPortalAluno",
     "ComunicadoTurma", "PlanejamentoAula",
     "Lead", "LeadConsentimentoEvento", "LeadImportacao",
     "LeadImportacaoItem", "LeadInteracao",

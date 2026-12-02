@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Alert, Box, Button, IconButton, InputAdornment, TextField, Typography } from '@mui/material'
 import Visibility from '@mui/icons-material/Visibility'
 import VisibilityOff from '@mui/icons-material/VisibilityOff'
@@ -134,6 +134,7 @@ export default function Login() {
           <Typography sx={{ mt: 2.5, textAlign: 'center', fontSize: TOV.type.bodySm, color: TOV.caption }}>
             Problemas com o acesso? Fale com a coordenação.
           </Typography>
+          <Button component={Link} to="/aluno/login" fullWidth sx={{ mt: 1.5 }}>Portal do aluno</Button>
         </Superficie>
       </Box>
     </Box>

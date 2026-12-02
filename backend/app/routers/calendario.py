@@ -99,7 +99,7 @@ def _listar(
     cod_pro: int | None = None,
 ) -> list[dict]:
     consulta = _consulta_aulas().where(Aula.data.between(inicio, fim))
-    if cod_tur:
+    if cod_tur is not None:
         consulta = consulta.where(DocTurma.cod_tur == cod_tur)
     if cod_mat:
         consulta = consulta.where(DocTurma.cod_mat == cod_mat)
@@ -107,6 +107,16 @@ def _listar(
         consulta = consulta.where(DocTurma.cod_pro == cod_pro)
     consulta = consulta.order_by(Aula.data, Aula.hora_inicio, Turma.nome)
     return [_aula_dict(linha) for linha in db.execute(consulta)]
+
+
+def listar_agenda_da_turma(db: Session, turma: Turma, inicio: date, fim: date) -> dict:
+    if fim < inicio or (fim - inicio).days > 732:
+        raise HTTPException(400, "Período inválido")
+    aulas = _listar(db, inicio, fim, cod_tur=turma.cod_tur)
+    for aula in aulas:
+        aula.pop("observacao", None)
+        aula.pop("docturma_id", None)
+    return {"aulas": aulas, "turma": {"cod_tur": turma.cod_tur, "nome": turma.nome}}
 
 
 @router.get("")
@@ -321,17 +331,7 @@ def calendario_publico(
         raise HTTPException(404, "Turma não encontrada")
     inicio = inicio or (hoje_local() - timedelta(days=45))
     fim = fim or (hoje_local() + timedelta(days=370))
-    if fim < inicio or (fim - inicio).days > 732:
-        raise HTTPException(400, "Período inválido")
-    aulas = _listar(db, inicio, fim, cod_tur=link.cod_tur)
-    for aula in aulas:
-        # Observações são de uso interno da secretaria.
-        aula.pop("observacao", None)
-        aula.pop("docturma_id", None)
-    return {
-        "aulas": aulas,
-        "turma": {"cod_tur": turma.cod_tur, "nome": turma.nome},
-    }
+    return listar_agenda_da_turma(db, turma, inicio, fim)
 
 
 @router.get("/diario.xlsx")

@@ -71,14 +71,22 @@ function verificarSessao(res) {
 
 async function request(method, path, body, options = {}) {
   const headers = { 'Content-Type': 'application/json' }
-  const token = getToken()
+  const token = options.aluno ? getTokenAluno() : getToken()
   if (token) headers.Authorization = `Bearer ${token}`
   const res = await buscar(BASE + path, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
     signal: options.signal,
+    cache: options.aluno ? 'no-store' : undefined,
   })
+  if (res.status === 401 && options.aluno) {
+    if (token && getTokenAluno() === token) {
+      clearSessionAluno()
+      window.location.replace('/aluno/login?sessao=expirada')
+    }
+    throw new Error('Entre novamente no Portal do aluno.')
+  }
   if (res.status === 401 && !path.startsWith('/auth/login')) {
     verificarSessao(res)
   }
@@ -123,6 +131,22 @@ export const api = {
   post: (path, body) => request('POST', path, body),
   put: (path, body) => request('PUT', path, body),
   del: (path) => request('DELETE', path),
+}
+
+export function getTokenAluno() {
+  return sessionStorage.getItem('tov_token_aluno')
+}
+
+export function setSessionAluno(token) {
+  sessionStorage.setItem('tov_token_aluno', token)
+}
+
+export function clearSessionAluno() {
+  sessionStorage.removeItem('tov_token_aluno')
+}
+
+export function getAluno(path, options) {
+  return request('GET', `/portal-aluno${path}`, undefined, { ...options, aluno: true })
 }
 
 /** Envia um arquivo (FormData) e baixa a resposta (ZIP) no navegador. */
@@ -208,8 +232,8 @@ export async function baixarArquivo(path, nomePadrao = 'arquivo') {
 }
 
 /** GET público: não exige sessão e nunca redireciona para o login. */
-export async function getPublico(path) {
-  const res = await buscar(BASE + path)
+export async function getPublico(path, { signal } = {}) {
+  const res = await buscar(BASE + path, { signal })
   if (!res.ok) {
     let msg = `Erro ${res.status}`
     try { msg = (await res.json()).detail || msg } catch { /* ignora */ }

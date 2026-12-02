@@ -318,9 +318,9 @@ class VisaoTest(BaseFinanceiroTest):
         super().setUp()
         self.plano_padrao(
             self.manha,
-            primeira_mensalidade=date.today() - timedelta(days=40),
+            primeira_mensalidade=date.today() - timedelta(days=1),
             vencimento_matricula=date.today() - timedelta(days=60),
-            dia_vencimento=min(date.today().day, 28),
+            dia_vencimento=28,
             parcelas=2,
         )
         gerar_cobrancas(self.manha.cod_tur, None, "SECRETARIA", self.db)

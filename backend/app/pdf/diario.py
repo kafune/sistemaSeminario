@@ -4,7 +4,8 @@ presença/avaliação, no espírito do relatório Crystal 'diario.rpt'."""
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from ..models import Aluno, AluTurma, DocTurma, Materia, Professor, Turma
+from ..models import Aluno, DocTurma, Materia, Professor, Turma
+from ..services.matriculas import selecionar_alunos_da_turma
 from .base import PdfTov
 
 N_COLUNAS_AULA = 10
@@ -37,10 +38,7 @@ def gerar_diario(
 
     alunos = list(
         db.execute(
-            select(Aluno.cod_alu, Aluno.nome)
-            .join(AluTurma, AluTurma.cod_alu == Aluno.cod_alu)
-            .where(AluTurma.cod_tur == cod_tur)
-            .order_by(Aluno.nome)
+            selecionar_alunos_da_turma(cod_tur, Aluno.cod_alu, Aluno.nome, excluir_inativos=True)
         )
     )
 

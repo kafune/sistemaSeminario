@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from ..tempo import hoje_local
 from ..models import (
     Aluno,
-    AluTurma,
     Aula,
     Chamada,
     DocTurma,
@@ -20,6 +19,8 @@ from ..models import (
     Professor,
     Turma,
 )
+from ..services.faltas import presencas_por_aluno
+from ..services.matriculas import selecionar_alunos_da_turma
 
 # O arquivo TS3 TURMA 2.xls usa treze colunas estreitas para as aulas e
 # aproximadamente 29 alunos por página impressa.
@@ -318,26 +319,21 @@ def gerar_diario_xlsx(db: Session, docturma_id: int) -> tuple[bytes, str]:
 
     alunos = list(
         db.execute(
-            select(Aluno.cod_alu, Aluno.nome)
-            .join(AluTurma, AluTurma.cod_alu == Aluno.cod_alu)
-            .where(
-                AluTurma.cod_tur == vinculo.cod_tur,
-                (AluTurma.status.is_(None))
-                | (~AluTurma.status.in_(["I", "INATIVO"])),
+            selecionar_alunos_da_turma(
+                vinculo.cod_tur, Aluno.cod_alu, Aluno.nome, excluir_inativos=True,
             )
-            .order_by(Aluno.nome)
         )
     )
 
+    chamadas_encerradas = select(Chamada.id).where(
+        Chamada.aula_id.in_([aula.id for aula in aulas]), Chamada.status == "ENCERRADA",
+    )
+    unicos = presencas_por_aluno(Presenca.chamada_id.in_(chamadas_encerradas)).subquery()
     presencas = {
         (aula_id, cod_alu): "P" if registrado_em is not None else "F"
         for aula_id, cod_alu, registrado_em in db.execute(
-            select(Chamada.aula_id, Presenca.cod_alu, Presenca.registrado_em)
-            .join(Presenca, Presenca.chamada_id == Chamada.id)
-            .where(
-                Chamada.aula_id.in_([aula.id for aula in aulas]),
-                Chamada.status == "ENCERRADA",
-            )
+            select(Chamada.aula_id, unicos.c.cod_alu, unicos.c.registrado_em)
+            .join(unicos, unicos.c.chamada_id == Chamada.id)
         )
         if aula_id is not None
     }

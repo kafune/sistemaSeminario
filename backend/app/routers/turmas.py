@@ -23,7 +23,7 @@ from ..models import (
     Professor,
     Turma,
 )
-from ..services.matriculas import atualizar_contagem_turma, sincronizar_matricula
+from ..services.matriculas import atualizar_contagem_turma, matriculas_para_lista, sincronizar_matricula
 
 router = APIRouter(prefix="/turmas", tags=["turmas"])
 
@@ -47,19 +47,20 @@ class DocTurmaInput(BaseModel):
 def _turma_dict(db: Session, turma: Turma) -> dict:
     d = row_to_dict(turma)
     d["qtd_alunos"] = db.scalar(
-        select(func.count()).select_from(AluTurma).where(AluTurma.cod_tur == turma.cod_tur)
+        select(func.count()).select_from(matriculas_para_lista(turma.cod_tur))
     )
     return d
 
 
 @router.get("")
 def listar(db: Session = Depends(get_db)):
+    matriculas = matriculas_para_lista()
     contagens = (
         select(
-            AluTurma.cod_tur.label("cod_tur"),
-            func.count(AluTurma.id).label("qtd_alunos"),
+            matriculas.c.cod_tur,
+            func.count().label("qtd_alunos"),
         )
-        .group_by(AluTurma.cod_tur)
+        .group_by(matriculas.c.cod_tur)
         .subquery()
     )
     # Chamada aberta é a única informação da turma que pede ação hoje: entra
@@ -210,11 +211,12 @@ def excluir(cod_tur: int, db: Session = Depends(get_db),
 
 @router.get("/{cod_tur}/alunos")
 def alunos_da_turma(cod_tur: int, db: Session = Depends(get_db)):
+    matriculas = matriculas_para_lista(cod_tur)
     q = (
         select(AluTurma, Aluno)
+        .join(matriculas, matriculas.c.id == AluTurma.id)
         .join(Aluno, Aluno.cod_alu == AluTurma.cod_alu)
-        .where(AluTurma.cod_tur == cod_tur)
-        .order_by(Aluno.nome)
+        .order_by(Aluno.nome, Aluno.cod_alu)
     )
     return [
         {
@@ -255,16 +257,17 @@ def matricular(cod_tur: int, cod_alu: int, db: Session = Depends(get_db)):
 
 @router.delete("/{cod_tur}/alunos/{cod_alu}")
 def desmatricular(cod_tur: int, cod_alu: int, db: Session = Depends(get_db)):
-    vinculo = db.scalar(
+    vinculos = db.scalars(
         select(AluTurma).where(AluTurma.cod_tur == cod_tur, AluTurma.cod_alu == cod_alu)
-    )
-    if not vinculo:
+    ).all()
+    if not vinculos:
         raise HTTPException(404, "Aluno não está nesta turma")
     aluno = db.get(Aluno, cod_alu)
     if aluno and aluno.cod_tur == cod_tur:
         sincronizar_matricula(db, aluno, None)
     else:
-        db.delete(vinculo)
+        for vinculo in vinculos:
+            db.delete(vinculo)
         db.flush()
         atualizar_contagem_turma(db, cod_tur)
     db.commit()

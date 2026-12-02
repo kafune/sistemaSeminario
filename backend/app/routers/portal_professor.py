@@ -12,7 +12,6 @@ from ..database import get_db
 from ..models import (
     Aluno,
     AluNota,
-    AluTurma,
     AtividadeAvaliativa,
     Aula,
     Chamada,
@@ -27,6 +26,7 @@ from ..models import (
 )
 from ..security import usuario_atual
 from ..services.faltas import faltas_do_vinculo
+from ..services.matriculas import matriculas_para_lista, selecionar_alunos_da_turma
 
 router = APIRouter(prefix="/portal-professor", tags=["portal do professor"])
 
@@ -82,12 +82,13 @@ def _vinculo_do_professor(
 
 
 def _contagens_vinculos(db: Session, cod_pro: int) -> list[dict]:
+    matriculas = matriculas_para_lista()
     alunos = (
         select(
-            AluTurma.cod_tur.label("cod_tur"),
-            func.count(AluTurma.id).label("total_alunos"),
+            matriculas.c.cod_tur,
+            func.count().label("total_alunos"),
         )
-        .group_by(AluTurma.cod_tur)
+        .group_by(matriculas.c.cod_tur)
         .subquery()
     )
     aulas = (
@@ -109,9 +110,11 @@ def _contagens_vinculos(db: Session, cod_pro: int) -> list[dict]:
     notas = (
         select(
             AluNota.docturma_id.label("docturma_id"),
-            func.count(AluNota.id).label("notas_lancadas"),
+            func.count(func.distinct(AluNota.cod_alu)).label("notas_lancadas"),
             func.avg(AluNota.nota).label("media"),
         )
+        .join(DocTurma, DocTurma.id == AluNota.docturma_id)
+        .join(matriculas, (matriculas.c.cod_tur == DocTurma.cod_tur) & (matriculas.c.cod_alu == AluNota.cod_alu))
         .where(AluNota.nota.is_not(None))
         .group_by(AluNota.docturma_id)
         .subquery()
@@ -256,10 +259,10 @@ def resumo_professor(
         }
         for aula, vinculo, turma_nome, materia_nome in db.execute(consulta_aulas)
     ]
+    matriculas = matriculas_para_lista()
     total_alunos = db.scalar(
-        select(func.count(func.distinct(AluTurma.cod_alu)))
-        .select_from(AluTurma)
-        .join(DocTurma, DocTurma.cod_tur == AluTurma.cod_tur)
+        select(func.count(func.distinct(matriculas.c.cod_alu)))
+        .join(DocTurma, DocTurma.cod_tur == matriculas.c.cod_tur)
         .where(DocTurma.cod_pro == professor.cod_pro)
     ) or 0
     aulas_hoje = db.scalar(
@@ -331,10 +334,7 @@ def detalhe_turma_professor(
             ),
         }
         for aluno in db.scalars(
-            select(Aluno)
-            .join(AluTurma, AluTurma.cod_alu == Aluno.cod_alu)
-            .where(AluTurma.cod_tur == vinculo.cod_tur)
-            .order_by(Aluno.nome)
+            selecionar_alunos_da_turma(vinculo.cod_tur, Aluno)
         )
     ]
 

@@ -630,6 +630,7 @@ def _atualizar_schema(engine: Engine, *, reparar: bool | None) -> None:
             ["docturma_id", "cod_alu"],
         ),
         "chamadas": ("uq_chamadas_aula_id", ["aula_id"]),
+        "presencas": ("uq_presencas_chamada_aluno", ["chamada_id", "cod_alu"]),
     }
     with engine.begin() as conexao:
         for tabela, (nome, colunas_unicas) in unicidades.items():

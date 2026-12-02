@@ -20,6 +20,7 @@ import {
 } from '../ui'
 import { formatarCpfInput, formatarDataBr } from '../formatters'
 import AlunoForm from './AlunoForm'
+import AcessoPortalAluno from './AcessoPortalAluno'
 import FinanceiroAlunoPainel from './FinanceiroAlunoPainel'
 
 function Campo({ rotulo, valor }) {
@@ -298,9 +299,11 @@ export default function AlunoDetalhe() {
       >
         <Tab label="Cadastro e notas" />
         <Tab label="Financeiro" />
+        <Tab label="Acesso ao portal" />
       </Tabs>
 
       {aba === 1 && <FinanceiroAlunoPainel codAlu={codAlu} />}
+      {aba === 2 && <AcessoPortalAluno key={codAlu} codAlu={codAlu} />}
 
       {aba === 0 && (<>
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', lg: 'minmax(0, 1fr) 300px' }, gap: 2.5, mb: 2.5 }}>

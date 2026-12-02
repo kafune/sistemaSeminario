@@ -39,6 +39,8 @@ export default function LoginAluno({ ativacao = false }) {
       const dados = ativacao ? { cpf: digitos, senha, codigo: codigo.trim() } : { cpf: digitos, senha }
       const resposta = await postPublico(`/auth-aluno/${ativacao ? 'ativar' : 'login'}`, dados)
       setSessionAluno(resposta.token)
+      if (resposta.senha_inicial) sessionStorage.setItem('tov_senha_inicial', '1')
+      else sessionStorage.removeItem('tov_senha_inicial')
       const retorno = state?.retorno
       const destino = ['/aluno/notas', '/aluno/pagamentos', '/aluno/calendario'].includes(retorno) ? retorno : '/aluno'
       navigate(destino, { replace: true })
@@ -68,7 +70,7 @@ export default function LoginAluno({ ativacao = false }) {
             <Box>
               <Typography component="h2" variant="h2" sx={{ fontSize: TOV.type.titleLg }}>{ativacao ? 'Cadastrar senha' : 'Entrar no portal'}</Typography>
               <Typography sx={{ color: TOV.caption, mt: 1 }}>
-                {ativacao ? 'Use o código individual recebido da secretaria.' : 'Informe o CPF cadastrado no Centro TOV e sua senha.'}
+                {ativacao ? 'Use o código individual recebido da secretaria para recuperar o acesso.' : 'Informe seu CPF e sua senha. No primeiro acesso, use sua data de nascimento no formato DDMMAAAA, sem barras.'}
               </Typography>
             </Box>
             {erro && <Alert severity="error">{erro}</Alert>}
@@ -94,10 +96,10 @@ export default function LoginAluno({ ativacao = false }) {
               {enviando ? 'Aguarde…' : ativacao ? 'Cadastrar e entrar' : 'Entrar'}
             </Button>
             <Button component={Link} state={state} to={ativacao ? '/aluno/login' : '/aluno/ativar'}>
-              {ativacao ? 'Já tenho senha' : 'Primeiro acesso ou recuperação de senha'}
+              {ativacao ? 'Já tenho senha' : 'Recuperar senha'}
             </Button>
             <Typography sx={{ color: TOV.caption, fontSize: TOV.type.bodySm, textAlign: 'center' }}>
-              Precisa de um código? Solicite à secretaria.
+              {ativacao ? 'Precisa de um código? Solicite à secretaria.' : 'Após entrar com a senha inicial, troque-a por uma senha pessoal.'}
             </Typography>
           </Stack>
         </Superficie>

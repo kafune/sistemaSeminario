@@ -45,6 +45,11 @@ class AtivacaoAluno(LoginAluno):
     codigo: str = Field(max_length=64)
 
 
+class AlterarSenhaAluno(BaseModel):
+    senha_atual: str = Field(max_length=72)
+    nova_senha: str = Field(max_length=72)
+
+
 def _cpf(valor: str | None) -> str | None:
     digitos = (valor or "").translate(str.maketrans("", "", _SEPARADORES_CPF))
     return digitos if re.fullmatch(r"[0-9]{11}", digitos) else None
@@ -82,14 +87,34 @@ def _acesso_por_cpf(db: Session, cpf: str | None) -> AcessoPortalAluno | None:
 
 @auth_router.post("/login")
 def entrar(dados: LoginAluno, db: Session = Depends(get_db)):
-    acesso = _acesso_por_cpf(db, _cpf(dados.cpf))
+    cpf = _cpf(dados.cpf)
+    aluno = _aluno_por_cpf(db, cpf)
+    acesso = db.get(AcessoPortalAluno, aluno.cod_alu) if aluno else None
+    if acesso and acesso.cpf != cpf:
+        acesso = None
     senha_hash = acesso.senha_hash if acesso else None
+    nascimento = aluno.dat_nas.strftime('%d%m%Y') if aluno and aluno.dat_nas else None
+    if not senha_hash and aluno and nascimento and dados.senha == nascimento:
+        # Serializa a criação para que dois primeiros acessos não sobrescrevam uma senha nova.
+        db.scalar(select(Aluno).where(Aluno.cod_alu == aluno.cod_alu).with_for_update())
+        db.expire_all()
+        acesso = db.get(AcessoPortalAluno, aluno.cod_alu)
+        if not acesso:
+            acesso = AcessoPortalAluno(cod_alu=aluno.cod_alu, cpf=cpf, versao=uuid4().hex)
+            db.add(acesso)
+        if acesso.cpf == cpf and not acesso.senha_hash:
+            acesso.senha_hash = gerar_hash(nascimento)
+            acesso.codigo_hash = None
+            acesso.expira_em = None
+            acesso.versao = uuid4().hex
+            db.commit()
+        senha_hash = acesso.senha_hash if acesso.cpf == cpf else None
     senha_valida = len(dados.senha.encode()) <= 72 and verificar_senha(
         dados.senha, senha_hash or _HASH_INEXISTENTE
     )
     if not senha_hash or not senha_valida:
-        raise HTTPException(401, "CPF ou senha inválidos. Para o primeiro acesso, use o código da secretaria.")
-    return _sessao(acesso)
+        raise HTTPException(401, "CPF ou senha inválidos. Confira seus dados ou procure a secretaria.")
+    return {**_sessao(acesso), "senha_inicial": bool(nascimento and dados.senha == nascimento)}
 
 
 @auth_router.post("/ativar")
@@ -145,6 +170,21 @@ def aluno_atual(
     if not aluno or _cpf(aluno.cpf) != acesso.cpf:
         raise erro
     return aluno
+
+
+@router.post('/senha')
+def alterar_senha(dados: AlterarSenhaAluno, aluno: Aluno = Depends(aluno_atual), db: Session = Depends(get_db)):
+    acesso = db.get(AcessoPortalAluno, aluno.cod_alu)
+    if len(dados.senha_atual.encode()) > 72 or not verificar_senha(dados.senha_atual, acesso.senha_hash):
+        raise HTTPException(400, 'Senha atual incorreta.')
+    nascimento = aluno.dat_nas.strftime('%d%m%Y') if aluno.dat_nas else None
+    if (len(dados.nova_senha.strip()) < 10 or len(dados.nova_senha.encode()) > 72
+            or _cpf(dados.nova_senha) == _cpf(aluno.cpf) or dados.nova_senha == nascimento):
+        raise HTTPException(400, 'Use uma senha de pelo menos 10 caracteres, diferente do CPF e da data de nascimento.')
+    acesso.senha_hash = gerar_hash(dados.nova_senha)
+    acesso.versao = uuid4().hex
+    db.commit()
+    return _sessao(acesso)
 
 
 @admin_router.get("/{cod_alu}/acesso-portal")

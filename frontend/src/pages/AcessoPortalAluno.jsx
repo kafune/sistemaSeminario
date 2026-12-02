@@ -67,7 +67,7 @@ export default function AcessoPortalAluno({ codAlu }) {
         <StatusBadge tom={ativo ? 'success' : pendente ? 'warning' : 'muted'} dot>
           {ativo ? 'Acesso ativo' : pendente ? 'Aguardando cadastro da senha' : 'Sem acesso ativo'}
         </StatusBadge>
-        <Typography>O aluno cadastra a senha com o CPF e um código individual válido por 48 horas.</Typography>
+        <Typography>No primeiro acesso, o aluno entra com CPF e data de nascimento (DDMMAAAA) e deve trocar a senha. Para recuperar uma senha já alterada, gere um código individual válido por 48 horas.</Typography>
         {pendente && <Typography color="text.secondary">Código válido até {formatarDataHora(acesso.expira_em)}.</Typography>}
         {erro && <Alert severity="error">{erro}</Alert>}
         <Button variant="contained" disabled={emitindo} onClick={() => ativo || pendente ? setConfirmar(true) : emitir()}>{rotulo}</Button>

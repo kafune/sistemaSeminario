@@ -70,6 +70,24 @@ def ativar(cliente, codigo, cpf=CPF, senha=SENHA):
     return cliente.post("/auth-aluno/ativar", json={"cpf": cpf, "codigo": codigo, "senha": senha})
 
 
+def test_primeiro_acesso_por_nascimento_e_troca_de_senha(portal):
+    cliente, sessao = portal
+    with sessao.begin() as db:
+        db.get(Aluno, 1).dat_nas = date(2000, 2, 1)
+    dados = {"cpf": CPF, "senha": "01022000"}
+    entrada = cliente.post('/auth-aluno/login', json=dados)
+    assert entrada.status_code == 200
+    assert entrada.json()['senha_inicial'] is True
+    token = entrada.json()['token']
+    troca = {'senha_atual': '01022000', 'nova_senha': 'senha-pessoal-123'}
+    assert cliente.post('/portal-aluno/senha', headers=bearer(token), json={**troca, 'senha_atual': 'errada'}).status_code == 400
+    alterada = cliente.post('/portal-aluno/senha', headers=bearer(token), json=troca)
+    assert alterada.status_code == 200
+    assert cliente.get('/portal-aluno/cadastro', headers=bearer(token)).status_code == 401
+    assert cliente.post('/auth-aluno/login', json=dados).status_code == 401
+    assert cliente.post('/auth-aluno/login', json={**dados, 'senha': troca['nova_senha']}).json()['senha_inicial'] is False
+
+
 def test_ativacao_reuso_e_redefinicao(portal):
     cliente, sessao = portal
     dados = {"cpf": "52998224725", "senha": SENHA}

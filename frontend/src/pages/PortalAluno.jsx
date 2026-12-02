@@ -1,12 +1,12 @@
 import { lazy, useEffect, useState } from 'react'
 import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { Alert, Box, Button, Dialog, DialogContent, Stack, Typography } from '@mui/material'
+import { Alert, Box, Button, Dialog, DialogContent, Stack, TextField, Typography } from '@mui/material'
 import BadgeOutlinedIcon from '@mui/icons-material/BadgeOutlined'
 import CalendarMonthOutlinedIcon from '@mui/icons-material/CalendarMonthOutlined'
 import GradingOutlinedIcon from '@mui/icons-material/GradingOutlined'
 import LogoutOutlinedIcon from '@mui/icons-material/LogoutOutlined'
 import PaymentsOutlinedIcon from '@mui/icons-material/PaymentsOutlined'
-import { clearSessionAluno, getAluno, getTokenAluno } from '../api'
+import { clearSessionAluno, getAluno, getTokenAluno, postAluno, setSessionAluno } from '../api'
 import { FUSO_INSTITUICAO, formatarDataBr } from '../formatters'
 import { SeloTov } from '../Marca'
 import { TOV } from '../theme'
@@ -149,12 +149,34 @@ function Calendario() {
 export default function PortalAluno() {
   const { pathname } = useLocation()
   const navigate = useNavigate()
+  const [senhaInicial, setSenhaInicial] = useState(() => sessionStorage.getItem('tov_senha_inicial') === '1')
+  const [senhaAberta, setSenhaAberta] = useState(false)
+  const [atual, setAtual] = useState('')
+  const [nova, setNova] = useState('')
+  const [confirmacao, setConfirmacao] = useState('')
+  const [erroSenha, setErroSenha] = useState('')
+  const [salvandoSenha, setSalvandoSenha] = useState(false)
   if (!getTokenAluno()) return <Navigate to="/aluno/login" replace state={{ retorno: pathname }} />
   const secao = SECOES.find(({ caminho }) => caminho === pathname.replace(/\/$/, '')) || SECOES[0]
 
   function sair() {
     clearSessionAluno()
     navigate('/aluno/login', { replace: true })
+  }
+
+  async function trocarSenha(event) {
+    event.preventDefault()
+    setErroSenha('')
+    if (nova !== confirmacao) { setErroSenha('As senhas precisam ser iguais.'); return }
+    setSalvandoSenha(true)
+    try {
+      const resposta = await postAluno('/senha', { senha_atual: atual, nova_senha: nova })
+      setSessionAluno(resposta.token)
+      sessionStorage.removeItem('tov_senha_inicial')
+      setSenhaInicial(false)
+      setSenhaAberta(false)
+      setAtual(''); setNova(''); setConfirmacao('')
+    } catch (e) { setErroSenha(e.message) } finally { setSalvandoSenha(false) }
   }
 
   return (
@@ -165,7 +187,7 @@ export default function PortalAluno() {
             <SeloTov />
             <Typography sx={{ fontFamily: TOV.fontHead, fontWeight: 700, fontSize: TOV.type.titleSm }}>Portal do aluno</Typography>
           </Stack>
-          <Button onClick={sair} startIcon={<LogoutOutlinedIcon />} sx={{ color: TOV.onDark, flexShrink: 0 }}>Sair</Button>
+          <Stack direction="row"><Button onClick={() => setSenhaAberta(true)} sx={{ color: TOV.onDark }}>Trocar senha</Button><Button onClick={sair} startIcon={<LogoutOutlinedIcon />} sx={{ color: TOV.onDark, flexShrink: 0 }}>Sair</Button></Stack>
         </Stack>
       </Box>
       <Box component="nav" aria-label="Seções do portal" sx={{ bgcolor: TOV.surface, borderBottom: `1px solid ${TOV.divider}` }}>
@@ -187,6 +209,7 @@ export default function PortalAluno() {
         </Box>
       </Box>
       <Box component="main" sx={{ maxWidth: 1140, mx: 'auto', px: { xs: 2, sm: 3 }, py: { xs: 3, sm: 4 } }}>
+        {senhaInicial && <Alert severity="warning" sx={{ mb: 2 }} action={<Button onClick={() => setSenhaAberta(true)}>Trocar senha</Button>}>Sua senha inicial é sua data de nascimento. Troque-a por uma senha pessoal.</Alert>}
         <Regua sx={{ mb: 1.5 }} />
         <Typography variant="h1" sx={{ mb: 2.5, fontSize: { xs: TOV.type.titleLg, sm: TOV.type.displaySm } }}>{secao.rotulo}</Typography>
         <Routes>
@@ -197,6 +220,16 @@ export default function PortalAluno() {
           <Route path="*" element={<Navigate to="/aluno" replace />} />
         </Routes>
       </Box>
+      <Dialog open={senhaAberta} onClose={() => setSenhaAberta(false)} maxWidth="xs" fullWidth>
+        <TituloDialogo onFechar={() => setSenhaAberta(false)}>Trocar senha</TituloDialogo>
+        <DialogContent><Stack component="form" onSubmit={trocarSenha} spacing={2} sx={{ pt: 1 }}>
+          {erroSenha && <Alert severity="error">{erroSenha}</Alert>}
+          <TextField label="Senha atual" type="password" autoComplete="current-password" required value={atual} onChange={(e) => setAtual(e.target.value)} />
+          <TextField label="Nova senha" type="password" autoComplete="new-password" required value={nova} onChange={(e) => setNova(e.target.value)} helperText="Use pelo menos 10 caracteres, diferentes do CPF e da data de nascimento." />
+          <TextField label="Confirmar nova senha" type="password" autoComplete="new-password" required value={confirmacao} onChange={(e) => setConfirmacao(e.target.value)} />
+          <Button type="submit" variant="contained" disabled={salvandoSenha}>{salvandoSenha ? 'Salvando…' : 'Salvar senha'}</Button>
+        </Stack></DialogContent>
+      </Dialog>
     </Box>
   )
 }

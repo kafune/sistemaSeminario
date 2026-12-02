@@ -143,10 +143,15 @@ export function setSessionAluno(token) {
 
 export function clearSessionAluno() {
   sessionStorage.removeItem('tov_token_aluno')
+  sessionStorage.removeItem('tov_senha_inicial')
 }
 
 export function getAluno(path, options) {
   return request('GET', `/portal-aluno${path}`, undefined, { ...options, aluno: true })
+}
+
+export function postAluno(path, body) {
+  return request('POST', `/portal-aluno${path}`, body, { aluno: true })
 }
 
 /** Envia um arquivo (FormData) e baixa a resposta (ZIP) no navegador. */

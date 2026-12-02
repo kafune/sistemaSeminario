@@ -8,12 +8,13 @@ import {
 import AddIcon from '@mui/icons-material/Add'
 import SearchIcon from '@mui/icons-material/Search'
 import UploadFileIcon from '@mui/icons-material/UploadFile'
+import DownloadIcon from '@mui/icons-material/Download'
 import CloseIcon from '@mui/icons-material/Close'
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz'
 import PictureAsPdfOutlinedIcon from '@mui/icons-material/PictureAsPdfOutlined'
 import WhatsAppIcon from '@mui/icons-material/WhatsApp'
 import OpenInNewIcon from '@mui/icons-material/OpenInNew'
-import { api, abrirArquivo } from '../api'
+import { api, abrirArquivo, baixarArquivo } from '../api'
 import { TOV } from '../theme'
 import {
   BarraFiltros, CabecalhoPagina, CartaoLista, EstadoErro, EstadoVazio, GrupoSegmentado,
@@ -59,6 +60,7 @@ export default function Alunos() {
   const [densidade, setDensidade] = useDensidade()
   const [formAberto, setFormAberto] = useState(false)
   const [importacaoAberta, setImportacaoAberta] = useState(false)
+  const [exportando, setExportando] = useState(false)
   const [versaoLista, setVersaoLista] = useState(0)
   const [erro, setErro] = useState('')
   // Falha da própria lista: vira `EstadoErro` no corpo, não estado vazio.
@@ -184,6 +186,14 @@ export default function Alunos() {
 
   const acoes = (
     <>
+      <Button variant="outlined" startIcon={<DownloadIcon />} disabled={exportando} onClick={async () => {
+        setExportando(true)
+        try { await baixarArquivo('/alunos/exportar-ativos', 'alunos-ativos.xlsx') }
+        catch (e) { setErro(e.message) }
+        finally { setExportando(false) }
+      }}>
+        {exportando ? 'Exportando…' : 'Exportar ativos'}
+      </Button>
       <Button variant="outlined" startIcon={<UploadFileIcon />} onClick={() => setImportacaoAberta(true)}>
         Importar
       </Button>

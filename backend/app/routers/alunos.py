@@ -1,7 +1,10 @@
 from datetime import date
+from io import BytesIO
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from openpyxl import Workbook
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -120,6 +123,33 @@ def listar(
         "pagina": pagina,
         "itens": itens,
     }
+
+
+@router.get("/exportar-ativos")
+def exportar_ativos(db: Session = Depends(get_db)):
+    alunos = db.execute(
+        select(Aluno.cod_alu, Aluno.nome, Turma.nome, Aluno.fone1, Aluno.celular, Aluno.e_mail)
+        .outerjoin(Turma, Turma.cod_tur == Aluno.cod_tur)
+        .where(Aluno.status == "A")
+        .order_by(Aluno.nome.asc(), Aluno.cod_alu.asc())
+    )
+    livro = Workbook()
+    planilha = livro.active
+    planilha.title = "Alunos ativos"
+    planilha.append(["Matrícula", "Nome", "Turma", "Telefone", "Celular", "E-mail"])
+    for linha in alunos:
+        planilha.append(list(linha))
+        for celula in planilha[planilha.max_row]:
+            if isinstance(celula.value, str):
+                celula.data_type = "s"
+    planilha.freeze_panes = "A2"
+    planilha.auto_filter.ref = planilha.dimensions
+    for coluna, largura in zip("ABCDEF", (14, 40, 30, 20, 20, 35)):
+        planilha.column_dimensions[coluna].width = largura
+    arquivo = BytesIO()
+    livro.save(arquivo)
+    arquivo.seek(0)
+    return StreamingResponse(arquivo, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": 'attachment; filename="alunos-ativos.xlsx"', "Cache-Control": "no-store"})
 
 
 @router.get("/{cod_alu}")

@@ -1,6 +1,8 @@
 from datetime import date, timedelta
+from io import BytesIO
 
 import pytest
+from openpyxl import load_workbook
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -86,6 +88,24 @@ def test_primeiro_acesso_por_nascimento_e_troca_de_senha(portal):
     assert cliente.get('/portal-aluno/cadastro', headers=bearer(token)).status_code == 401
     assert cliente.post('/auth-aluno/login', json=dados).status_code == 401
     assert cliente.post('/auth-aluno/login', json={**dados, 'senha': troca['nova_senha']}).json()['senha_inicial'] is False
+
+
+def test_exportar_todos_alunos_ativos(portal):
+    cliente, sessao = portal
+    with sessao.begin() as db:
+        db.add_all([Aluno(cod_alu=100 + i, nome=f'Aluno {i:03}', status='A') for i in range(105)])
+        db.add(Aluno(cod_alu=300, nome='=1+1', status='A'))
+        db.get(Aluno, 2).status = 'I'
+    assert cliente.get('/alunos/exportar-ativos').status_code == 401
+    resposta = cliente.get('/alunos/exportar-ativos', headers=bearer(criar_token('secretaria')))
+    assert resposta.status_code == 200
+    assert 'alunos-ativos.xlsx' in resposta.headers['content-disposition']
+    folha = load_workbook(BytesIO(resposta.content)).active
+    linhas = list(folha.values)
+    assert len(linhas) == 108  # cabeçalho e 107 alunos ativos
+    assert all(linha[1] != 'Bruno' for linha in linhas)
+    celula = next(c for c in folha['B'] if c.value == '=1+1')
+    assert celula.data_type == 's'
 
 
 def test_ativacao_reuso_e_redefinicao(portal):
